@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { parseBlogDocument } from "../app/shared/lib/content.ts";
-import { parseMarkdown, serializeMarkdown } from "../app/shared/lib/markdown.ts";
+import { getMarkdownImageRanges, parseMarkdown, serializeMarkdown, updateImageCaption } from "../app/shared/lib/markdown.ts";
 
 // 실제 저장 검증을 통과한 본문 문서 확인
 function checked(content) {
@@ -56,6 +56,32 @@ test("중첩된 굵게와 기울임 및 취소선과 밑줄 서식을 왕복 변
   assert.deepEqual(new Set(underline.marks.map((mark) => mark.type)), new Set(["bold", "underline"]));
   assert.ok(nodes(content, "text").find((node) => node.text.includes("취소")).marks.some((mark) => mark.type === "strike"));
   assert.deepEqual(checked(parseMarkdown(serializeMarkdown(content))), content);
+});
+
+test("한글에 붙은 괄호와 따옴표, 문장부호까지 굵게 표시하고 조사는 제외한다", () => {
+  const source = "앞**“내용”**입니다. **렌더링(React)**을 **꼭!**이라고 씁니다.";
+  const content = checked(parseMarkdown(source));
+  const bold = nodes(content, "text").filter((node) => node.marks?.some((mark) => mark.type === "bold"));
+  assert.deepEqual(bold.map((node) => node.text), ["“내용”", "렌더링(React)", "꼭!"]);
+  assert.equal(text(content), source.replaceAll("**", ""));
+  assert.deepEqual(checked(parseMarkdown(serializeMarkdown(content))), content);
+});
+
+test("굵은 링크와 인라인 코드 바로 뒤에 조사를 붙여도 각 서식을 유지한다", () => {
+  const content = checked(parseMarkdown("**[문서](https://example.com)**와 **`useState`**를 확인합니다."));
+  const [link, , code] = nodes(content, "text");
+  assert.equal(text(content), "문서와 useState를 확인합니다.");
+  assert.deepEqual(link.marks.map((mark) => mark.type).sort(), ["bold", "link"]);
+  assert.deepEqual(code.marks.map((mark) => mark.type).sort(), ["bold", "code"]);
+  assert.deepEqual(checked(parseMarkdown(serializeMarkdown(content))), content);
+});
+
+test("이스케이프와 코드 안의 별표, 닫히지 않은 굵게 표기는 그대로 둔다", () => {
+  const literal = "**(설명)**은";
+  const source = "\\*\\*(설명)\\*\\*은\n\n`" + literal + "`\n\n```\n" + literal + "\n```\n\n앞**(미완성)";
+  const content = checked(parseMarkdown(source));
+  assert.equal(text(content), literal.repeat(3) + "앞**(미완성)");
+  assert.ok(nodes(content, "text").every((node) => !node.marks?.some((mark) => mark.type === "bold")));
 });
 
 test("중첩 밑줄과 코드 안의 닫는 태그가 바깥 밑줄을 끊지 않는다", () => {
@@ -197,6 +223,49 @@ test("참조 이미지와 목록 및 인용문 내부의 이미지를 저장 가
   const result = checked(parseMarkdown(serializeMarkdown(content)));
   assert.equal(nodes(result, "image").length, 2);
   assert.equal(nodes(result, "listItem")[0].content[0].type, "paragraph");
+});
+
+test("코드와 이스케이프를 제외한 이미지 구문의 시작과 끝을 원문에 맞춘다", () => {
+  const image = '![한글\\_이미지](</uploads/file(1).png> "설명")';
+  const reference = "![참조][사진]";
+  const source = [
+    "첫 문장 😀", "", image, "", "다음 줄", "> " + image, "", "- " + reference,
+    "", "`" + image + "`", "", "\\" + image, "", "~~~", image, "~~~", "", "[사진]: /uploads/file.png",
+  ].join("\r\n");
+  const first = source.indexOf(image) + image.length;
+  const second = source.indexOf(image, first) + image.length;
+  const third = source.indexOf(reference) + reference.length;
+  assert.deepEqual(getMarkdownImageRanges(source), [
+    { start: first - image.length, end: first },
+    { start: second - image.length, end: second },
+    { start: third - reference.length, end: third },
+  ]);
+  assert.deepEqual(getMarkdownImageRanges("마크다운 ![작성 중]("), []);
+});
+
+test("같은 주소의 이미지 중 선택한 캡션만 바꾸고 코드 예시와 원문 서식을 보존한다", () => {
+  const image = String.raw`![파일\_이름.png](/uploads/a\(1\).png)`;
+  const prefix = ["#   제목", "", "`" + image + "`", "", "~~~", image, "~~~", "", image, "", "> - "].join("\r\n");
+  const source = prefix + image + "  \r\n";
+  const caption = '결과 "비교" \\ 경로 &amp; <예시>';
+  const updated = updateImageCaption(source, 1, caption);
+  assert.ok(updated.startsWith(prefix));
+  const images = nodes(checked(parseMarkdown(updated)), "image");
+  assert.equal(images.length, 2);
+  assert.equal(images[0].attrs.title, undefined);
+  assert.equal(images[1].attrs.title, caption);
+  assert.equal(images[1].attrs.alt, "파일_이름.png");
+  assert.equal(updateImageCaption(updated, 1, ""), source);
+  assert.equal(updateImageCaption(source, 2, "없는 이미지"), null);
+});
+
+test("공유한 참조 이미지와 인라인 이미지의 캡션을 서로 독립적으로 수정한다", () => {
+  const source = "![첫째][사진] ![둘째][사진] <u>![셋째](</uploads/x.png> '이전')</u>\n\n[사진]: /uploads/x.png \"공통\"";
+  const changed = updateImageCaption(updateImageCaption(source, 1, "둘"), 2, "셋");
+  const images = nodes(checked(parseMarkdown(changed)), "image");
+  assert.deepEqual(images.map(image => image.attrs.title), ["공통", "둘", "셋"]);
+  assert.ok(images.every(image => image.attrs.src === "/uploads/x.png"));
+  assert.ok(changed.endsWith('[사진]: /uploads/x.png "공통"'));
 });
 
 test("같은 출처의 여러 이미지 크기를 순서대로 보존하고 블록 구분을 유지한다", () => {

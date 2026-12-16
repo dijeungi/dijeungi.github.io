@@ -1,13 +1,30 @@
 import type { MarkdownEdit, MarkdownFormat } from "../_types/writer";
+import type { MarkdownRange } from "@/app/shared/types/content";
 
 // 선택한 글자와 줄에 마크다운 서식 적용
-export function getMarkdownEdit(value: string, from: number, to: number, format: MarkdownFormat, href = ""): MarkdownEdit {
-  const start = Math.max(0, Math.min(from, value.length));
-  const end = Math.max(start, Math.min(to, value.length));
+export function getMarkdownEdit(value: string, from: number, to: number, format: MarkdownFormat, href = "", active?: MarkdownRange): MarkdownEdit {
+  let start = Math.max(0, Math.min(from, value.length));
+  let end = Math.max(start, Math.min(to, value.length));
+  const inline = format === "bold" || format === "italic" || format === "strike";
+  if (inline && active?.format === format && active.start <= start && end <= active.end) {
+    const size = format === "italic" ? 1 : 2;
+    const next = value.slice(0, active.start - size) + value.slice(active.start, active.end) + value.slice(active.end + size);
+    return { value: next, start: start - size, end: end - size };
+  }
+  if (inline && start !== end) {
+    const range = value.slice(start, end);
+    const text = range.trim();
+    if (!text) return { value, start, end };
+    start += range.indexOf(text);
+    end = start + text.length;
+  }
   const selected = value.slice(start, end);
-  if (format === "bold" || format === "italic" || format === "strike") {
+  if (inline) {
     const marker = format === "bold" ? "**" : format === "italic" ? "*" : "~~";
-    if (start >= marker.length && value.slice(start - marker.length, start) === marker && value.slice(end, end + marker.length) === marker) {
+    const wrapped = value.slice(0, start).endsWith(marker) && value.startsWith(marker, end);
+    const boldOnly = format === "italic" && value.slice(0, start).endsWith("**") && value.startsWith("**", end)
+      && !(value.slice(0, start).endsWith("***") && value.startsWith("***", end));
+    if (wrapped && !boldOnly) {
       return { value: value.slice(0, start - marker.length) + selected + value.slice(end + marker.length), start: start - marker.length, end: end - marker.length };
     }
     const text = selected || "텍스트";
@@ -39,7 +56,13 @@ export function getMarkdownEdit(value: string, from: number, to: number, format:
     const marker = format === "heading1" ? "# " : format === "heading2" ? "## " : format === "heading3" ? "### " : format === "quote" ? "> " : format === "numbers" ? String(index + 1) + ". " : "- ";
     return marker + line.replace(/^(?:#{1,6} |> |\d+\. |[-+*] )/, "");
   }).join("\n");
-  return { value: value.slice(0, lineStart) + replacement + value.slice(lineEnd), start: lineStart, end: lineStart + replacement.length };
+  const next = value.slice(0, lineStart) + replacement + value.slice(lineEnd);
+  if (start === end) {
+    const prefix = removing ? 0 : replacement.match(/^(?:#{1,3} |> |\d+\. |- )/)?.[0].length ?? 0;
+    const cursor = Math.max(lineStart + prefix, start + next.length - value.length);
+    return { value: next, start: cursor, end: cursor };
+  }
+  return { value: next, start: lineStart, end: lineStart + replacement.length };
 }
 
 // 본문 선택 위치에 업로드 이미지 문법 삽입

@@ -1,3 +1,9 @@
+export type MarkdownRange = {
+  format: "heading1" | "heading2" | "heading3" | "bold" | "italic" | "strike" | "bullets" | "numbers" | "quote" | "code";
+  start: number;
+  end: number;
+};
+
 export type RichMark = {
   type: "bold" | "italic" | "underline" | "strike" | "code" | "link";
   attrs?: { href: string };

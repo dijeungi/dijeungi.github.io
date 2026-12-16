@@ -21,6 +21,34 @@ test("강조 도구는 선택을 유지하고 같은 서식을 다시 누르면 
   assert.equal(getMarkdownEdit(edit.value, edit.start, edit.end, "bold").value, "앞 강조 뒤");
 });
 
+test("선택 없이 줄 서식을 누르고 입력하면 기호가 유지된다", () => {
+  for (const [format, prefix] of Object.entries({
+    heading1: "# ", heading2: "## ", heading3: "### ", quote: "> ", bullets: "- ", numbers: "1. ",
+  })) {
+    const edit = getMarkdownEdit("", 0, 0, format);
+    assert.deepEqual(edit, { value: prefix, start: prefix.length, end: prefix.length });
+    assert.deepEqual(getMarkdownEdit(edit.value, edit.start, edit.end, format), { value: "", start: 0, end: 0 });
+  }
+  assert.deepEqual(getMarkdownEdit("## 제목", 4, 4, "heading1"), { value: "# 제목", start: 3, end: 3 });
+});
+
+test("기울임을 굵은 글자에 더한 뒤 다시 누르면 굵게만 남는다", () => {
+  const edit = getMarkdownEdit("**강조**", 2, 4, "italic");
+  assert.equal(edit.value, "***강조***");
+  assert.equal(getMarkdownEdit(edit.value, edit.start, edit.end, "italic").value, "**강조**");
+  assert.equal(getMarkdownEdit(" 강조 ", 0, 4, "strike").value, " ~~강조~~ ");
+});
+
+test("굵게 도구는 선택한 공백과 줄바꿈을 별표 밖에 보존한다", () => {
+  const source = "앞 \n  중요한 내용 \t뒤";
+  const edit = getMarkdownEdit(source, 1, source.length - 1, "bold");
+  assert.equal(edit.value, "앞 \n  **중요한 내용** \t뒤");
+  assert.equal(edit.value.slice(edit.start, edit.end), "중요한 내용");
+  assert.equal(getMarkdownEdit(edit.value, edit.start, edit.end, "bold").value, source);
+  assert.equal(getMarkdownEdit("   ", 0, 3, "bold").value, "   ");
+  assert.equal(getMarkdownEdit("", 0, 0, "bold").value, "**텍스트**");
+});
+
 test("선택한 여러 줄에 Tab을 적용해도 내용이 지워지지 않는다", () => {
   const source = "한 줄\n두 줄\n다음";
   const edit = getMarkdownIndentEdit(source, 0, 8);
