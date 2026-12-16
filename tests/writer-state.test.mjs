@@ -12,7 +12,7 @@ import {
   createEmptyDocument,
   normalizeDraftMetadata,
 } from "../app/shared/lib/content.ts";
-import { parseMarkdown, serializeMarkdown } from "../app/shared/lib/markdown.ts";
+import { getMarkdownRanges, parseMarkdown, serializeMarkdown, updateImageCaption } from "../app/shared/lib/markdown.ts";
 import { canonicalPostSlug, postSlugMigrations } from "../app/shared/lib/post-urls.ts";
 import { getMarkdownEdit, getMarkdownImageEdit } from "../app/(routes)/(public)/write/_lib/markdown-edits.ts";
 
@@ -260,7 +260,7 @@ async function writerFixture(context, {
     react,
     "next/navigation": { useRouter: () => router },
     "@/app/shared/lib/content": { isSafeContentUrl, parseBlogDocument, createEmptyDocument, validatePostSubtitle, normalizeDraftMetadata },
-    "@/app/shared/lib/markdown": { parseMarkdown, serializeMarkdown },
+    "@/app/shared/lib/markdown": { getMarkdownRanges, parseMarkdown, serializeMarkdown, updateImageCaption },
     "@/app/shared/lib/post-urls": { canonicalPostSlug },
     "../_lib/markdown-edits": { getMarkdownEdit, getMarkdownImageEdit },
   };
@@ -741,6 +741,88 @@ test("수동 저장한 원문은 문법과 줄바꿈을 바꾸지 않고 다시 
   assert.equal(reloaded.value.dirty, false);
 });
 
+test("서식 확인 표시는 잠시만 남고 커서를 옮기면 실제 서식만 활성화한다", async (context) => {
+  const fixture = await writerFixture(context);
+  fixture.edit("강조 뒤");
+  fixture.textarea.setSelectionRange(0, 2);
+  fixture.act(writer => writer.insertMarkdown("bold"));
+  assert.equal(fixture.value.markdown, "**강조** 뒤");
+  assert.equal(fixture.value.confirmedTool, "bold");
+  assert.deepEqual([...fixture.value.activeFormats], ["bold"]);
+  fixture.advanceTimers();
+  assert.equal(fixture.value.confirmedTool, null);
+  assert.deepEqual([...fixture.value.activeFormats], ["bold"]);
+  fixture.textarea.setSelectionRange(8, 8);
+  fixture.act(writer => writer.onMarkdownSelect());
+  assert.equal(fixture.value.activeFormats.length, 0);
+  fixture.textarea.setSelectionRange(3, 3);
+  fixture.act(writer => writer.onMarkdownSelect());
+  assert.deepEqual([...fixture.value.activeFormats], ["bold"]);
+  fixture.act(writer => writer.insertMarkdown("bold"));
+  assert.equal(fixture.value.markdown, "강조 뒤");
+  assert.equal(fixture.textarea.selectionStart, 1);
+  assert.equal(fixture.value.activeFormats.length, 0);
+  fixture.act(writer => writer.undo());
+  assert.equal(fixture.value.confirmedTool, "undo");
+  assert.deepEqual([...fixture.value.activeFormats], ["bold"]);
+  fixture.act(writer => writer.redo());
+  assert.equal(fixture.value.confirmedTool, "redo");
+  assert.equal(fixture.value.activeFormats.length, 0);
+});
+
+test("빈 줄에서 도구를 바꾸면 선택 표시도 바뀌며 단축키와 링크 삽입도 확인한다", async (context) => {
+  const fixture = await writerFixture(context);
+  for (const format of ["heading1", "heading2", "heading3", "bullets", "numbers", "quote"]) {
+    fixture.act(writer => writer.insertMarkdown(format));
+    assert.deepEqual([...fixture.value.activeFormats], [format]);
+    assert.equal(fixture.value.confirmedTool, format);
+    assert.equal(fixture.textarea.selectionStart, fixture.textarea.selectionEnd);
+  }
+  fixture.edit("문장");
+  fixture.textarea.setSelectionRange(0, 2);
+  fixture.act(writer => writer.onMarkdownKeyDown({
+    key: "i", ctrlKey: true, nativeEvent: { isComposing: false }, preventDefault() {},
+  }));
+  assert.equal(fixture.value.markdown, "*문장*");
+  assert.equal(fixture.value.confirmedTool, "italic");
+  fixture.act(writer => writer.insertMarkdown("strike"));
+  assert.deepEqual(new Set(fixture.value.activeFormats), new Set(["strike", "italic"]));
+  assert.equal(fixture.value.confirmedTool, "strike");
+  fixture.act(writer => writer.insertMarkdown("link"));
+  assert.equal(fixture.value.confirmedTool, "link");
+  assert.match(fixture.value.markdown, /example\.com/);
+  fixture.act(writer => writer.insertMarkdown("code"));
+  assert.equal(fixture.value.confirmedTool, "code");
+  assert.deepEqual([...fixture.value.activeFormats], ["code"]);
+});
+
+test("변경되지 않은 공백과 코드 예시에는 굵게가 적용됐다고 표시하지 않는다", async (context) => {
+  const fixture = await writerFixture(context);
+  fixture.edit("   ");
+  fixture.textarea.setSelectionRange(0, 3);
+  fixture.act(writer => writer.insertMarkdown("bold"));
+  assert.equal(fixture.value.confirmedTool, null);
+  fixture.edit("~~~md\n**코드**\n~~~");
+  fixture.textarea.setSelectionRange(9, 9);
+  fixture.act(writer => writer.onMarkdownSelect());
+  assert.deepEqual([...fixture.value.activeFormats], ["code"]);
+  fixture.act(writer => writer.insertMarkdown("bold"));
+  assert.equal(fixture.value.confirmedTool, null);
+});
+
+test("미리보기에서 굵은 구절 뒤에 한글을 이어 써도 강조가 풀리지 않는다", async (context) => {
+  const fixture = await writerFixture(context);
+  for (const suffix of ["", "은", "은 그대로", ""]) {
+    const source = "**내용(예시)**" + suffix;
+    fixture.edit(source);
+    const [bold, rest] = fixture.value.draft.content.content[0].content;
+    assert.equal(bold.text, "내용(예시)");
+    assert.ok(bold.marks.some((mark) => mark.type === "bold"));
+    assert.equal(rest?.text ?? "", suffix);
+    assert.equal(fixture.value.markdown, source);
+  }
+});
+
 test("기존에 공백으로 변환된 본문도 저장한 마크다운의 줄바꿈으로 미리보기를 복원한다", async (context) => {
   const initial = draft({
     markdown: "첫 줄\n둘째 줄",
@@ -792,6 +874,7 @@ test("기존 이미지 삭제와 업로드 이미지 삽입을 실행 취소하�
   await fixture.act((writer) => writer.uploadInlineImage(new File([new Uint8Array([1, 2, 3])], "memory-image.webp", { type: "image/webp" })));
   await fixture.flush();
   const inserted = fixture.value.markdown;
+  assert.equal(fixture.value.confirmedTool, "image");
   assert.match(inserted, /uploaded-image\.webp/);
   assert.deepEqual(fixture.value.draft.heroImage, uploaded);
   fixture.act((writer) => writer.undo());
@@ -801,6 +884,27 @@ test("기존 이미지 삭제와 업로드 이미지 삽입을 실행 취소하�
   assert.equal(fixture.value.markdown, inserted);
   assert.deepEqual(fixture.value.draft.heroImage, uploaded);
   assert.equal(fixture.value.canRedo, false);
+});
+
+test("캡션을 추가하고 실행 취소하거나 임시저장한 뒤 다시 열어도 대체 텍스트와 크기를 보존한다", async (context) => {
+  const image = { src: "/uploads/a.png", alt: "사진.png", width: 640, height: 360 };
+  const initial = draft({ content: { type: "doc", content: [{ type: "image", attrs: image }] } });
+  const fixture = await writerFixture(context, { initial });
+  const original = fixture.value.markdown;
+  fixture.act(writer => writer.changeImageCaption(0, "작업을 마친 화면"));
+  assert.equal(fixture.value.dirty, true);
+  assert.equal(fixture.value.draft.content.content[0].attrs.title, "작업을 마친 화면");
+  assert.deepEqual(fixture.value.draft.heroImage, image);
+  fixture.act(writer => writer.undo());
+  assert.equal(fixture.value.markdown, original);
+  fixture.act(writer => writer.redo());
+  await fixture.act(writer => writer.saveDraft());
+  await fixture.flush();
+  const reopened = await writerFixture(context, { initial: fixture.documents.get(initial.id) });
+  assert.deepEqual(reopened.value.draft.content.content[0].attrs, { ...image, title: "작업을 마친 화면" });
+  reopened.act(writer => writer.changeImageCaption(0, ""));
+  assert.equal(reopened.value.markdown, original);
+  assert.deepEqual(reopened.value.draft.content.content[0].attrs, image);
 });
 
 test("저장한 링크의 원문을 수정한 뒤 실행 취소하면 서버 본문 속성과 달라도 미저장 표시가 사라진다", async (context) => {

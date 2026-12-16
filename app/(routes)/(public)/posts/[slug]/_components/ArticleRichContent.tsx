@@ -11,7 +11,9 @@ import type { RichNode } from "@/app/shared/types/content";
 import type { ArticleRichContentProps } from "../_types/reader";
 
 // 편집기로 작성한 본문 요소 표시
-export function ArticleRichContent({ document, copyCode, codeStatuses }: ArticleRichContentProps) {
+export function ArticleRichContent({ document, copyCode, codeStatuses, renderImageCaption }: ArticleRichContentProps) {
+  let imageIndex = 0;
+
   // 인라인 텍스트 서식 표시
   function renderText(node: RichNode, path: string): ReactNode {
     let text: ReactNode = node.text || "";
@@ -47,9 +49,12 @@ export function ArticleRichContent({ document, copyCode, codeStatuses }: Article
     if (node.type === "hardBreak") return <br key={path} />;
     if (node.type === "horizontalRule") return <hr key={path} />;
     if (node.type === "image") {
+      const index = imageIndex++;
       const src = node.attrs?.src;
       if (!src || !isSafeContentUrl(src) || /^mailto:/i.test(src) || src.startsWith("#")) return null;
       const alt = node.attrs?.alt || "";
+      const title = node.attrs?.title || "";
+      const caption = renderImageCaption ? renderImageCaption(index, title) : title;
       const width = node.attrs?.width;
       const height = node.attrs?.height;
       return (
@@ -59,7 +64,7 @@ export function ArticleRichContent({ document, copyCode, codeStatuses }: Article
           ) : (
             <img className={mediaStyles.image} src={src} alt={alt} loading="lazy" decoding="async" />
           )}
-          {node.attrs?.title && <figcaption>{node.attrs.title}</figcaption>}
+          {caption && <figcaption>{caption}</figcaption>}
         </figure>
       );
     }

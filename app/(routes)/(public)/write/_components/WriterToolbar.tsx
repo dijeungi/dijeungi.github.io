@@ -1,45 +1,99 @@
-import { LuQuote } from "react-icons/lu";
-
 import { WriterIcon } from "./WriterIcon";
 
 import styles from "../Write.module.css";
 
-import type { WriterToolbarProps } from "../_types/writer";
+import type { WriterTool, WriterToolbarProps } from "../_types/writer";
+
+const labels: Record<WriterTool, string> = {
+  heading1: "제목 1", heading2: "제목 2", heading3: "제목 3",
+  bold: "굵게", italic: "기울임", strike: "취소선", link: "링크",
+  bullets: "글머리 목록", numbers: "번호 목록", quote: "인용문", code: "코드 블록",
+  image: "본문 이미지 추가", undo: "실행 취소", redo: "다시 실행",
+};
 
 // 마크다운 서식과 본문 이미지 삽입 도구
-export function WriterToolbar({ busy, uploading, insertMarkdown, uploadInlineImage, undo, redo, canUndo, canRedo }: WriterToolbarProps) {
-  return (
-    <div className={styles.toolbar} role="toolbar" aria-label="마크다운 편집 도구">
-      <button className={styles.toolButton + " " + styles.headingButton} type="button" title="제목 1" aria-label="제목 1" disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={() => insertMarkdown("heading1")}>H1</button>
-      <button className={styles.toolButton + " " + styles.headingButton} type="button" title="제목 2" aria-label="제목 2" disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={() => insertMarkdown("heading2")}>H2</button>
-      <button className={styles.toolButton + " " + styles.headingButton} type="button" title="제목 3" aria-label="제목 3" disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={() => insertMarkdown("heading3")}>H3</button>
-      <span className={styles.toolbarSeparator} aria-hidden="true" />
-      <button className={styles.toolButton} type="button" title="굵게" aria-label="굵게" disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={() => insertMarkdown("bold")}><WriterIcon name="bold" /></button>
-      <button className={styles.toolButton} type="button" title="기울임" aria-label="기울임" disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={() => insertMarkdown("italic")}><WriterIcon name="italic" /></button>
-      <button className={styles.toolButton} type="button" title="취소선" aria-label="취소선" disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={() => insertMarkdown("strike")}><WriterIcon name="strike" /></button>
-      <button className={styles.toolButton} type="button" title="링크" aria-label="링크" disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={() => insertMarkdown("link")}><WriterIcon name="link" /></button>
-      <span className={styles.toolbarSeparator} aria-hidden="true" />
-      <button className={styles.toolButton} type="button" title="글머리 목록" aria-label="글머리 목록" disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={() => insertMarkdown("bullets")}><WriterIcon name="bullets" /></button>
-      <button className={styles.toolButton} type="button" title="번호 목록" aria-label="번호 목록" disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={() => insertMarkdown("numbers")}><WriterIcon name="numbers" /></button>
+export function WriterToolbar({
+  busy, saving, uploading, activeFormats, confirmedTool, insertMarkdown, uploadInlineImage, undo, redo, canUndo, canRedo,
+}: WriterToolbarProps) {
+  const imageDisabled = busy || saving || uploading;
+
+  // 버튼 높이와 너비를 유지하면서 실행 결과 표시
+  function renderIcon(tool: WriterTool) {
+    return (
+      <>
+        <span className={styles.toolSymbol}>
+          {tool === "heading1" || tool === "heading2" || tool === "heading3"
+            ? "H" + tool.slice(-1)
+            : <WriterIcon name={tool === "image" && uploading ? "loading" : tool} />}
+        </span>
+        <span className={styles.toolCheck}><WriterIcon name="check" /></span>
+      </>
+    );
+  }
+
+  // 선택 영역의 서식과 실행 가능한 명령을 구분해 표시
+  function renderButton(tool: Exclude<WriterTool, "image">) {
+    const isHistory = tool === "undo" || tool === "redo";
+    const active = !isHistory && activeFormats.includes(tool);
+    const disabled = busy || (tool === "undo" && !canUndo) || (tool === "redo" && !canRedo);
+    return (
       <button
         className={styles.toolButton}
         type="button"
-        title="인용문"
-        aria-label="인용문"
-        disabled={busy}
+        title={labels[tool]}
+        aria-label={labels[tool]}
+        aria-pressed={isHistory || tool === "link" || tool === "code" ? undefined : active}
+        data-active={active}
+        data-confirmed={confirmedTool === tool}
+        disabled={disabled}
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() => insertMarkdown("quote")}
+        onClick={tool === "undo" ? undo : tool === "redo" ? redo : () => insertMarkdown(tool)}
       >
-        <LuQuote size={20} strokeWidth={1.6} aria-hidden="true" focusable="false" />
+        {renderIcon(tool)}
       </button>
-      <button className={styles.toolButton} type="button" title="코드 블록" aria-label="코드 블록" disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={() => insertMarkdown("code")}><WriterIcon name="code" /></button>
-      <label className={styles.toolButton + (busy || uploading ? " " + styles.disabledTool : "")} title="본문 이미지 추가">
-        <input className={styles.srOnly} type="file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="본문 이미지 추가" disabled={busy || uploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadInlineImage(file); event.currentTarget.value = ""; }} />
-        <WriterIcon name="image" />
+    );
+  }
+
+  return (
+    <div className={styles.toolbar} role="toolbar" aria-label="마크다운 편집 도구">
+      {renderButton("heading1")}
+      {renderButton("heading2")}
+      {renderButton("heading3")}
+      <span className={styles.toolbarSeparator} aria-hidden="true" />
+      {renderButton("bold")}
+      {renderButton("italic")}
+      {renderButton("strike")}
+      {renderButton("link")}
+      <span className={styles.toolbarSeparator} aria-hidden="true" />
+      {renderButton("bullets")}
+      {renderButton("numbers")}
+      {renderButton("quote")}
+      {renderButton("code")}
+      <label
+        className={styles.toolButton}
+        title={labels.image}
+        aria-busy={uploading}
+        data-disabled={imageDisabled}
+        data-confirmed={confirmedTool === "image" && !uploading}
+      >
+        <input
+          className={styles.srOnly}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          aria-label={labels.image}
+          disabled={imageDisabled}
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            if (file) void uploadInlineImage(file);
+            event.currentTarget.value = "";
+          }}
+        />
+        {renderIcon("image")}
       </label>
       <span className={styles.toolbarEnd} />
-      <button className={styles.toolButton} type="button" title="실행 취소" aria-label="실행 취소" disabled={busy || !canUndo} onMouseDown={(event) => event.preventDefault()} onClick={undo}><WriterIcon name="undo" /></button>
-      <button className={styles.toolButton} type="button" title="다시 실행" aria-label="다시 실행" disabled={busy || !canRedo} onMouseDown={(event) => event.preventDefault()} onClick={redo}><WriterIcon name="redo" /></button>
+      {renderButton("undo")}
+      {renderButton("redo")}
+      <span className={styles.srOnly} role="status">{confirmedTool ? labels[confirmedTool] + " 변경 완료" : ""}</span>
     </div>
   );
 }

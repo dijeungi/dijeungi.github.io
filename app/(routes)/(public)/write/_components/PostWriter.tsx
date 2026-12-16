@@ -1,13 +1,16 @@
 "use client";
 
+import { useLayoutEffect, useRef } from "react";
 import { LuArrowUpRight } from "react-icons/lu";
 
 import { WriterIcon } from "./WriterIcon";
+import { MarkdownInput } from "./MarkdownInput";
 import { WriterPreview } from "./WriterPreview";
 import { WriterToolbar } from "./WriterToolbar";
 import { WriterDraftList } from "./WriterDraftList";
 import { siteName } from "@/app/shared/constants/site";
 import { usePostWriter } from "../_hooks/usePostWriter";
+import { observeImageSpaces } from "../_lib/image-spaces";
 
 import styles from "../Write.module.css";
 
@@ -24,6 +27,8 @@ export function PostWriter() {
     saving,
     canUndo,
     canRedo,
+    activeFormats,
+    confirmedTool,
     notice,
     error,
     bodyError,
@@ -46,6 +51,7 @@ export function PostWriter() {
     updateDraft,
     changeTitle,
     changeMarkdown,
+    changeImageCaption,
     setDraftsOpen,
     newDraft,
     loadDraft,
@@ -60,6 +66,14 @@ export function PostWriter() {
     onMarkdownKeyDown,
     respondToConfirmation,
   } = usePostWriter();
+  const inputRef = useRef<HTMLDivElement>(null);
+  const previewRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (inputRef.current && previewRef.current && markdown.includes("![")) {
+      return observeImageSpaces(inputRef.current, previewRef.current);
+    }
+  }, [markdown, draft?.id]);
+
   const localDraftCount = drafts.filter((item) => item.isLocalDraft !== false).length;
   const actionDisabled = busy || saving || uploading || !draft || Boolean(bodyError);
   const leaveDisabled = saving || uploading || (busy && connection !== "unavailable");
@@ -105,7 +119,6 @@ export function PostWriter() {
 
       <main className={styles.workspace}>
         <section className={styles.inputPane} aria-label="마크다운 글 작성">
-          <div className={styles.paneLabel}>마크다운</div>
           <div className={styles.paperHeading}>
             <label className={styles.srOnly} htmlFor="post-category">카테고리</label>
             <input id="post-category" className={styles.categoryInput} type="text" placeholder="카테고리" maxLength={60} value={draft?.category || ""} disabled={busy || !draft} onChange={(event) => updateDraft({ category: event.target.value })} />
@@ -114,12 +127,39 @@ export function PostWriter() {
             <label className={styles.srOnly} htmlFor="post-subtitle">부제목, 필수 입력</label>
             <textarea id="post-subtitle" className={styles.subtitleInput} placeholder="부제목을 입력하세요" rows={1} required maxLength={500} value={draft?.subtitle || ""} disabled={busy || !draft} onChange={(event) => updateDraft({ subtitle: event.target.value.replace(/\n/g, "") })} onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); textareaRef.current?.focus(); } }} />
           </div>
-          <WriterToolbar busy={busy || !draft} uploading={uploading} insertMarkdown={insertMarkdown} uploadInlineImage={uploadInlineImage} undo={undo} redo={redo} canUndo={canUndo} canRedo={canRedo} />
-          <label className={styles.srOnly} htmlFor="post-markdown">마크다운 본문</label>
-          <textarea id="post-markdown" className={styles.markdownInput} ref={textareaRef} placeholder="마크다운으로 이야기를 기록해 보세요." spellCheck={false} value={markdown} disabled={busy || !draft} aria-invalid={Boolean(bodyError)} aria-describedby={bodyError ? "writer-body-error" : undefined} onChange={(event) => changeMarkdown(event.target.value)} onKeyDown={onMarkdownKeyDown} onSelect={onMarkdownSelect} />
+          <WriterToolbar
+            busy={busy || !draft}
+            saving={saving}
+            uploading={uploading}
+            activeFormats={activeFormats}
+            confirmedTool={confirmedTool}
+            insertMarkdown={insertMarkdown}
+            uploadInlineImage={uploadInlineImage}
+            undo={undo}
+            redo={redo}
+            canUndo={canUndo}
+            canRedo={canRedo}
+          />
+          <MarkdownInput
+            key={draft?.id ?? "new"}
+            textareaRef={textareaRef}
+            inputRef={inputRef}
+            markdown={markdown}
+            disabled={busy || !draft}
+            bodyError={bodyError}
+            changeMarkdown={changeMarkdown}
+            onMarkdownKeyDown={onMarkdownKeyDown}
+            onMarkdownSelect={onMarkdownSelect}
+          />
           {bodyError && <p className={styles.bodyError} id="writer-body-error" role="alert">{bodyError}</p>}
         </section>
-        <WriterPreview key={draft?.id ?? "new"} draft={draft} />
+        <WriterPreview
+          key={draft?.id ?? "new"}
+          previewRef={previewRef}
+          draft={draft}
+          disabled={busy || Boolean(bodyError)}
+          changeImageCaption={changeImageCaption}
+        />
       </main>
 
       <footer className={styles.statusBar}>

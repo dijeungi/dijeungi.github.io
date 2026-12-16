@@ -3,12 +3,12 @@
 import { useRef, useState, useEffect, useCallback } from "react";
 
 import { isSafeContentUrl } from "@/app/shared/lib/content";
-import { parseMarkdown, serializeMarkdown } from "@/app/shared/lib/markdown";
+import { getMarkdownRanges, parseMarkdown, serializeMarkdown, updateImageCaption } from "@/app/shared/lib/markdown";
 import { getMarkdownEdit, getMarkdownImageEdit, getMarkdownIndentEdit } from "../_lib/markdown-edits";
 
 import type { KeyboardEvent } from "react";
-import type { BlogDocument, RichDocument } from "@/app/shared/types/content";
-import type { MarkdownEdit, MarkdownFormat, MarkdownSnapshot, WriterImage } from "../_types/writer";
+import type { BlogDocument, MarkdownRange, RichDocument } from "@/app/shared/types/content";
+import type { MarkdownEdit, MarkdownFormat, MarkdownInputHandle, MarkdownSnapshot, WriterImage, WriterTool } from "../_types/writer";
 
 // 마크다운 원문과 미리보기 본문 및 실행 취소 관리
 export function useMarkdownInput(
@@ -20,12 +20,30 @@ export function useMarkdownInput(
   const sourceRef = useRef("");
   const errorRef = useRef("");
   const frameRef = useRef(0);
+  const confirmTimer = useRef(0);
+  const rangesRef = useRef<MarkdownRange[]>([]);
   const selectionRef = useRef({ start: 0, end: 0 });
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const textareaRef = useRef<MarkdownInputHandle>(null);
   const [markdown, setMarkdown] = useState("");
   const [bodyError, setBodyError] = useState("");
+  const [activeFormats, setActiveFormats] = useState<MarkdownFormat[]>([]);
+  const [confirmedTool, setConfirmedTool] = useState<WriterTool | null>(null);
   const [history, setHistory] = useState<{ past: MarkdownSnapshot[]; future: MarkdownSnapshot[] }>({ past: [], future: [] });
   const historyRef = useRef(history);
+
+  // 선택 영역을 포함하는 서식이 달라진 경우에만 도구 상태 갱신
+  const updateSelection = useCallback((start: number, end: number) => {
+    selectionRef.current = { start, end };
+    const formats = rangesRef.current.filter(range => range.start <= start && end <= range.end).map(range => range.format);
+    setActiveFormats(current => current.length === formats.length && current.every((format, index) => format === formats[index]) ? current : formats);
+  }, []);
+
+  // 성공한 동작만 잠시 표시하고 다음 동작이나 문서 전환 시 이전 표시 정리
+  const confirmTool = useCallback((tool: WriterTool | null) => {
+    window.clearTimeout(confirmTimer.current);
+    setConfirmedTool(tool);
+    if (tool) confirmTimer.current = window.setTimeout(() => setConfirmedTool(null), 700);
+  }, []);
 
   // 입력창의 현재 커서와 원문 스냅샷
   const snapshot = useCallback((): MarkdownSnapshot => ({
@@ -46,11 +64,14 @@ export function useMarkdownInput(
     sourceRef.current = value;
     setMarkdown(value);
     try {
-      const content = parseMarkdown(value, previous);
+      const ranges: MarkdownRange[] = [];
+      const content = parseMarkdown(value, previous, ranges);
+      rangesRef.current = ranges;
       errorRef.current = "";
       setBodyError("");
       onChange(value, content);
     } catch {
+      rangesRef.current = [];
       const message = "본문을 해석하지 못했습니다. 마크다운 내용을 확인해 주세요.";
       errorRef.current = message;
       setBodyError(message);
@@ -60,33 +81,40 @@ export function useMarkdownInput(
 
   // 서식 변경 후 입력창 커서 복원
   const restoreSelection = useCallback((edit: MarkdownEdit) => {
-    selectionRef.current = { start: edit.start, end: edit.end };
+    updateSelection(edit.start, edit.end);
     window.cancelAnimationFrame(frameRef.current);
     frameRef.current = window.requestAnimationFrame(() => {
       textareaRef.current?.focus();
       textareaRef.current?.setSelectionRange(edit.start, edit.end);
     });
-  }, []);
+  }, [updateSelection]);
 
   // 새 입력 전의 원문을 실행 취소 목록에 추가
-  const applyEdit = useCallback((edit: MarkdownEdit, previous?: RichDocument) => {
+  const applyEdit = useCallback((edit: MarkdownEdit, tool: WriterTool | null, previous?: RichDocument) => {
     if (isBlocked() || edit.value === sourceRef.current) return;
-    storeHistory({ past: [...historyRef.current.past.slice(-39), snapshot()], future: [] });
+    const current = snapshot();
+    const removing = rangesRef.current.some(range => range.format === tool && range.start <= current.start && current.end <= range.end);
+    storeHistory({ past: [...historyRef.current.past.slice(-39), current], future: [] });
     applySource(edit.value, previous);
+    const applied = rangesRef.current.some(range => range.format === tool && range.start <= edit.start && edit.end <= range.end);
+    const changed = tool === "image" || tool === "link" || removing || applied;
+    confirmTool(!errorRef.current && changed ? tool : null);
     restoreSelection(edit);
-  }, [isBlocked, snapshot, storeHistory, applySource, restoreSelection]);
+  }, [isBlocked, snapshot, storeHistory, applySource, confirmTool, restoreSelection]);
 
   // 저장한 원문 또는 기존 문서로 입력창 초기화
   const setDocument = useCallback((document: BlogDocument) => {
     const source = document.markdown ?? serializeMarkdown(document.content);
     sourceRef.current = source;
     errorRef.current = "";
-    selectionRef.current = { start: 0, end: 0 };
+    rangesRef.current = getMarkdownRanges(source);
+    updateSelection(0, 0);
+    confirmTool(null);
     window.cancelAnimationFrame(frameRef.current);
     setMarkdown(source);
     setBodyError("");
     storeHistory({ past: [], future: [] });
-  }, [storeHistory]);
+  }, [storeHistory, updateSelection, confirmTool]);
 
   // 사용자가 입력한 원문과 커서 기록
   const changeMarkdown = useCallback((value: string) => {
@@ -94,19 +122,24 @@ export function useMarkdownInput(
     const previous = { value: sourceRef.current, content: getContent(), ...selectionRef.current };
     storeHistory({ past: [...historyRef.current.past.slice(-39), previous], future: [] });
     applySource(value);
-    selectionRef.current = {
-      start: textareaRef.current?.selectionStart ?? value.length,
-      end: textareaRef.current?.selectionEnd ?? value.length,
-    };
-  }, [isBlocked, getContent, storeHistory, applySource]);
+    updateSelection(textareaRef.current?.selectionStart ?? value.length, textareaRef.current?.selectionEnd ?? value.length);
+  }, [isBlocked, getContent, storeHistory, applySource, updateSelection]);
+
+  // 미리보기 입력 위치를 유지하면서 원문과 실행 취소 기록 갱신
+  const changeImageCaption = useCallback((index: number, caption: string) => {
+    if (isBlocked() || errorRef.current) return;
+    const next = updateImageCaption(sourceRef.current, index, caption);
+    if (next === null) {
+      reportError("이미지 위치를 찾지 못했습니다. 본문의 이미지 문법을 확인해 주세요.");
+      return;
+    }
+    changeMarkdown(next);
+  }, [isBlocked, reportError, changeMarkdown]);
 
   // 네이티브 선택 영역 기록
   const onMarkdownSelect = useCallback(() => {
-    selectionRef.current = {
-      start: textareaRef.current?.selectionStart ?? 0,
-      end: textareaRef.current?.selectionEnd ?? 0,
-    };
-  }, []);
+    updateSelection(textareaRef.current?.selectionStart ?? 0, textareaRef.current?.selectionEnd ?? 0);
+  }, [updateSelection]);
 
   // 도구 모음에서 선택한 마크다운 문법 삽입
   const insertMarkdown = useCallback((format: MarkdownFormat) => {
@@ -123,7 +156,8 @@ export function useMarkdownInput(
       }
     }
     reportError("");
-    applyEdit(getMarkdownEdit(current.value, current.start, current.end, format, href));
+    const active = rangesRef.current.find(range => range.format === format && range.start <= current.start && current.end <= range.end);
+    applyEdit(getMarkdownEdit(current.value, current.start, current.end, format, href, active), format);
   }, [isBlocked, snapshot, reportError, applyEdit]);
 
   // 업로드 치수를 보존하면서 본문에 이미지 삽입
@@ -132,7 +166,7 @@ export function useMarkdownInput(
     const current = snapshot();
     const content = getContent();
     const previous: RichDocument = { ...content, content: [...content.content, { type: "image", attrs: image }] };
-    applyEdit(getMarkdownImageEdit(current.value, current.start, current.end, image.src, image.alt), previous);
+    applyEdit(getMarkdownImageEdit(current.value, current.start, current.end, image.src, image.alt), "image", previous);
   }, [isBlocked, snapshot, getContent, applyEdit]);
 
   // 직전 원문 변경 복원
@@ -141,8 +175,9 @@ export function useMarkdownInput(
     if (isBlocked() || !previous) return;
     storeHistory({ past: historyRef.current.past.slice(0, -1), future: [...historyRef.current.future, snapshot()] });
     applySource(previous.value, previous.content);
+    confirmTool(errorRef.current ? null : "undo");
     restoreSelection(previous);
-  }, [isBlocked, snapshot, storeHistory, applySource, restoreSelection]);
+  }, [isBlocked, snapshot, storeHistory, applySource, confirmTool, restoreSelection]);
 
   // 실행 취소한 원문 변경 복원
   const redo = useCallback(() => {
@@ -150,11 +185,12 @@ export function useMarkdownInput(
     if (isBlocked() || !next) return;
     storeHistory({ past: [...historyRef.current.past.slice(-39), snapshot()], future: historyRef.current.future.slice(0, -1) });
     applySource(next.value, next.content);
+    confirmTool(errorRef.current ? null : "redo");
     restoreSelection(next);
-  }, [isBlocked, snapshot, storeHistory, applySource, restoreSelection]);
+  }, [isBlocked, snapshot, storeHistory, applySource, confirmTool, restoreSelection]);
 
   // 마크다운 입력 단축키 처리
-  const onMarkdownKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
+  const onMarkdownKeyDown = useCallback((event: KeyboardEvent<HTMLElement>) => {
     if (event.nativeEvent.isComposing || isBlocked()) return;
     const key = event.key.toLowerCase();
     if (event.metaKey || event.ctrlKey) {
@@ -167,18 +203,22 @@ export function useMarkdownInput(
     } else if (event.key === "Tab") {
       event.preventDefault();
       const current = snapshot();
-      applyEdit(getMarkdownIndentEdit(current.value, current.start, current.end, event.shiftKey));
+      applyEdit(getMarkdownIndentEdit(current.value, current.start, current.end, event.shiftKey), null);
     }
   }, [isBlocked, undo, redo, insertMarkdown, snapshot, applyEdit]);
 
   // 저장 전에 본문 해석 오류 확인
   const getBodyError = useCallback(() => errorRef.current, []);
 
-  useEffect(() => () => window.cancelAnimationFrame(frameRef.current), []);
+  useEffect(() => () => {
+    window.cancelAnimationFrame(frameRef.current);
+    window.clearTimeout(confirmTimer.current);
+  }, []);
 
   return {
-    markdown, textareaRef, bodyError, changeMarkdown, insertMarkdown, insertImage,
+    markdown, textareaRef, bodyError, changeMarkdown, changeImageCaption, insertMarkdown, insertImage,
     undo, redo, canUndo: history.past.length > 0, canRedo: history.future.length > 0,
+    activeFormats, confirmedTool,
     onMarkdownKeyDown, onMarkdownSelect, setDocument, getBodyError,
   };
 }

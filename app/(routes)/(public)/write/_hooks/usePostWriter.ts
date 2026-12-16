@@ -150,8 +150,8 @@ export function usePostWriter() {
   const isInputBlocked = useCallback(() => Boolean(operationRef.current), []);
 
   const {
-    markdown, textareaRef, bodyError, changeMarkdown, insertMarkdown, insertImage,
-    undo, redo, canUndo, canRedo, onMarkdownKeyDown, onMarkdownSelect, setDocument, getBodyError,
+    markdown, textareaRef, bodyError, changeMarkdown, changeImageCaption, insertMarkdown, insertImage,
+    undo, redo, canUndo, canRedo, activeFormats, confirmedTool, onMarkdownKeyDown, onMarkdownSelect, setDocument, getBodyError,
   } = useMarkdownInput(getContent, updateBody, isInputBlocked, setError);
 
   // 화면과 입력창에 같은 글 표시
@@ -476,8 +476,8 @@ export function usePostWriter() {
     connection, dirty, saving, publishing, uploading, deletingId, lastSavedAt, error, notice, isEditing,
     published, pendingCommit, bodyError, confirmation, dialogRef, respondToConfirmation,
     busy: connection !== "ready" || publishing || switching || Boolean(deletingId),
-    updateDraft, changeTitle, changeMarkdown, newDraft, loadDraft, saveDraft, publish, reconnect,
-    uploadInlineImage, insertMarkdown, undo, redo, canUndo, canRedo,
+    updateDraft, changeTitle, changeMarkdown, changeImageCaption, newDraft, loadDraft, saveDraft, publish, reconnect,
+    uploadInlineImage, insertMarkdown, undo, redo, canUndo, canRedo, activeFormats, confirmedTool,
     onMarkdownKeyDown, onMarkdownSelect, leaveWriter, deleteDraft,
   };
 }

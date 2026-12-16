@@ -396,6 +396,7 @@
   font-size: 14px;
   line-height: 24px;
   text-align: center;
+  overflow-wrap: anywhere;
 }
 .richContent hr {
   width: 100%;

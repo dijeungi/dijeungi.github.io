@@ -1,9 +1,10 @@
+import type { RefObject } from "react";
 import type { usePostWriter } from "../_hooks/usePostWriter";
-import type { BlogDocument, RichDocument } from "@/app/shared/types/content";
+import type { BlogDocument, MarkdownRange, RichDocument } from "@/app/shared/types/content";
 
 export type WriterConnection = "loading" | "ready" | "unavailable";
 
-export type WriterIconName = "bold" | "italic" | "strike" | "link" | "bullets" | "numbers" | "code" | "image" | "undo" | "redo" | "back" | "check" | "plus" | "edit";
+export type WriterIconName = Exclude<WriterTool, "heading1" | "heading2" | "heading3"> | "back" | "check" | "plus" | "edit" | "loading";
 
 export type DraftSummary = Pick<BlogDocument, "id" | "title" | "slug" | "updatedAt"> & { isLocalDraft?: boolean; isPublished?: boolean };
 
@@ -27,7 +28,9 @@ export type WriterErrorResponse = {
 
 type PostWriterState = ReturnType<typeof usePostWriter>;
 
-export type MarkdownFormat = "heading1" | "heading2" | "heading3" | "bold" | "italic" | "strike" | "link" | "bullets" | "numbers" | "quote" | "code";
+export type MarkdownFormat = MarkdownRange["format"] | "link";
+
+export type WriterTool = MarkdownFormat | "image" | "undo" | "redo";
 
 export type MarkdownEdit = { value: string; start: number; end: number };
 
@@ -40,7 +43,17 @@ export type WriterConfirmation = {
   destructive?: boolean;
 };
 
-export type WriterPreviewProps = { draft: BlogDocument | null };
+export type MarkdownInputHandle = Pick<HTMLTextAreaElement, "focus" | "selectionStart" | "selectionEnd" | "setSelectionRange">;
+
+export type MarkdownInputProps = Pick<
+  PostWriterState,
+  "markdown" | "bodyError" | "textareaRef" | "changeMarkdown" | "onMarkdownSelect" | "onMarkdownKeyDown"
+> & { disabled: boolean; inputRef: RefObject<HTMLDivElement | null> };
+
+export type WriterPreviewProps = Pick<PostWriterState, "draft" | "changeImageCaption"> & {
+  disabled: boolean;
+  previewRef: RefObject<HTMLElement | null>;
+};
 
 export type WriterDraftListProps = Pick<
   PostWriterState,
@@ -49,5 +62,5 @@ export type WriterDraftListProps = Pick<
 
 export type WriterToolbarProps = Pick<
   PostWriterState,
-  "busy" | "uploading" | "insertMarkdown" | "uploadInlineImage" | "undo" | "redo" | "canUndo" | "canRedo"
+  "busy" | "saving" | "uploading" | "insertMarkdown" | "uploadInlineImage" | "undo" | "redo" | "canUndo" | "canRedo" | "activeFormats" | "confirmedTool"
 >;
