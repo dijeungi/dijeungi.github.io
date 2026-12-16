@@ -13,6 +13,7 @@ import { usePostWriter } from "../_hooks/usePostWriter";
 import { observeImageSpaces } from "../_lib/image-spaces";
 
 import styles from "../Write.module.css";
+import frameStyles from "@/app/shared/styles/PageFrame.module.css";
 
 const saveTimeFormatter = new Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false });
 
@@ -82,9 +83,9 @@ export function PostWriter() {
   const status = publishing ? action + " 요청 중" : saving ? "저장 중" : uploading ? "이미지 업로드 중" : dirty ? "저장하지 않은 변경" : lastSavedAt ? saveTimeFormatter.format(new Date(lastSavedAt)) + " 저장됨" : "아직 저장하지 않음";
 
   return (
-    <div className={styles.writer}>
+    <div className={styles.writer + " " + frameStyles.frame}>
       <header className={styles.header}>
-        <div className={styles.headerInner}>
+        <div className={styles.headerInner + " " + frameStyles.content}>
           <button className={styles.brand} type="button" disabled={leaveDisabled} onClick={() => void leaveWriter()}>{siteName}</button>
           <span className={styles.headerDivider} aria-hidden="true" />
           <span className={styles.headerContext}>{isEditing ? "글 수정" : "글쓰기"}</span>

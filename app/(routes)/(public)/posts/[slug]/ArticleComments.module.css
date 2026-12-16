@@ -1,5 +1,7 @@
 .comments {
   grid-column: var(--body-column);
+  justify-self: center;
+  width: min(100%, var(--body-max-width, 100%));
   min-width: 0;
   padding-bottom: 96px;
 }

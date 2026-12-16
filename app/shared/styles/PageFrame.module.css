@@ -1,12 +1,11 @@
 .frame {
-  --page-max-width: 1800px;
-  --heading-max-width: 1120px;
+  --article-max-width: 1350px;
   --page-gutter: 16px;
+  --article-width: min(var(--article-max-width), 100% - var(--page-gutter) * 2);
 }
 
 .content {
-  width: calc(100% - var(--page-gutter) * 2);
-  max-width: var(--heading-max-width);
+  width: var(--article-width);
   margin-inline: auto;
 }
 
