@@ -352,10 +352,18 @@
   line-height: 28px;
 }
 .richContent blockquote {
+  position: relative;
   margin: 0;
-  padding-left: 24px;
-  border-left: 2px solid var(--blue);
+  padding-left: 26px;
   color: var(--muted);
+}
+.richContent blockquote::before {
+  content: "";
+  position: absolute;
+  inset: 1.5px auto 1.5px -1px;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--theme-border, #e4e4e5);
 }
 .richContent ul,
 .richContent ol {
