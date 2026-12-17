@@ -83,9 +83,9 @@ export function PostWriter() {
   const status = publishing ? action + " 요청 중" : saving ? "저장 중" : uploading ? "이미지 업로드 중" : dirty ? "저장하지 않은 변경" : lastSavedAt ? saveTimeFormatter.format(new Date(lastSavedAt)) + " 저장됨" : "아직 저장하지 않음";
 
   return (
-    <div className={styles.writer + " " + frameStyles.frame}>
+    <div className={styles.writer}>
       <header className={styles.header}>
-        <div className={styles.headerInner + " " + frameStyles.content}>
+        <div className={styles.headerInner}>
           <button className={styles.brand} type="button" disabled={leaveDisabled} onClick={() => void leaveWriter()}>{siteName}</button>
           <span className={styles.headerDivider} aria-hidden="true" />
           <span className={styles.headerContext}>{isEditing ? "글 수정" : "글쓰기"}</span>
@@ -118,7 +118,7 @@ export function PostWriter() {
         </div>
       )}
 
-      <main className={styles.workspace}>
+      <main className={styles.workspace + " " + frameStyles.frame}>
         <section className={styles.inputPane} aria-label="마크다운 글 작성">
           <div className={styles.paperHeading}>
             <label className={styles.srOnly} htmlFor="post-category">카테고리</label>
