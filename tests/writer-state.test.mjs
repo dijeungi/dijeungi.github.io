@@ -856,6 +856,46 @@ test("저장 중 새 편집이 없으면 서버가 정규화한 제목과 카테
   assert.equal(fixture.value.lastSavedAt, saved.updatedAt);
 });
 
+test("설명 변경은 최근 40회까지 되돌리고 새로 입력하면 다시 실행 기록을 지운다", async (context) => {
+  const fixture = await writerFixture(context);
+  fixture.edit("![이미지](/uploads/image.png)");
+  for (let count = 1; count <= 41; count++) {
+    fixture.act(writer => writer.changeImageCaption(0, String(count)));
+  }
+  for (let count = 0; count < 40; count++) fixture.act(writer => writer.undo());
+  assert.equal(fixture.value.canUndo, false);
+  assert.equal(fixture.value.draft.content.content[0].attrs.title, "1");
+  fixture.act(writer => writer.redo());
+  assert.equal(fixture.value.draft.content.content[0].attrs.title, "2");
+  fixture.act(writer => writer.changeImageCaption(0, "새 설명"));
+  assert.equal(fixture.value.canRedo, false);
+  fixture.act(writer => writer.undo());
+  assert.equal(fixture.value.draft.content.content[0].attrs.title, "2");
+});
+
+test("이미지를 선택하면 서식과 들여쓰기를 차단하고 삭제를 취소하면 캡션까지 복원한다", async context => {
+  const fixture = await writerFixture(context);
+  const image = '![이미지](/uploads/image.png "그림 설명")';
+  const markdown = image + "\n\n다음 문단";
+  fixture.edit(markdown);
+  fixture.textarea.setSelectionRange(0, image.length);
+  fixture.textarea.imageSelected = true;
+  fixture.act(writer => writer.onMarkdownSelect());
+  fixture.act(writer => writer.insertMarkdown("bold"));
+  fixture.act(writer => writer.onMarkdownKeyDown({
+    key: "Tab", nativeEvent: { isComposing: false }, preventDefault() {},
+  }));
+  assert.equal(fixture.value.markdown, markdown);
+  fixture.textarea.imageSelected = false;
+  fixture.edit(markdown.slice(image.length));
+  assert.equal(fixture.value.draft.heroImage, undefined);
+  fixture.act(writer => writer.undo());
+  assert.equal(fixture.value.markdown, markdown);
+  assert.equal(fixture.value.draft.content.content[0].attrs.title, "그림 설명");
+  fixture.act(writer => writer.redo());
+  assert.equal(fixture.value.markdown, markdown.slice(image.length));
+});
+
 test("기존 이미지 삭제와 업로드 이미지 삽입을 실행 취소하거나 다시 실행해도 실제 치수를 보존한다", async (context) => {
   const image = { src: "/uploads/existing-image.png", alt: "기존 이미지", width: 640, height: 360 };
   const fixture = await writerFixture(context, { initial: draft({ content: { type: "doc", content: [{ type: "image", attrs: image }] } }) });

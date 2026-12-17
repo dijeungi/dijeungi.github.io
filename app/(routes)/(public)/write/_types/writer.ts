@@ -43,15 +43,14 @@ export type WriterConfirmation = {
   destructive?: boolean;
 };
 
-export type MarkdownInputHandle = Pick<HTMLTextAreaElement, "focus" | "selectionStart" | "selectionEnd" | "setSelectionRange">;
+export type MarkdownInputHandle = Pick<HTMLTextAreaElement, "focus" | "selectionStart" | "selectionEnd" | "setSelectionRange"> & { readonly imageSelected: boolean };
 
 export type MarkdownInputProps = Pick<
   PostWriterState,
-  "markdown" | "bodyError" | "textareaRef" | "changeMarkdown" | "onMarkdownSelect" | "onMarkdownKeyDown"
+  "markdown" | "bodyError" | "textareaRef" | "changeMarkdown" | "changeImageCaption" | "onMarkdownSelect" | "onMarkdownKeyDown"
 > & { disabled: boolean; inputRef: RefObject<HTMLDivElement | null> };
 
-export type WriterPreviewProps = Pick<PostWriterState, "draft" | "changeImageCaption"> & {
-  disabled: boolean;
+export type WriterPreviewProps = Pick<PostWriterState, "draft"> & {
   previewRef: RefObject<HTMLElement | null>;
 };
 

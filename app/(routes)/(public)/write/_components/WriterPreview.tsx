@@ -11,7 +11,7 @@ import mediaStyles from "@/app/shared/styles/ArticleMedia.module.css";
 import type { WriterPreviewProps } from "../_types/writer";
 
 // 실제 상세 본문 렌더러를 공유하는 실시간 글 미리보기
-export function WriterPreview({ draft, disabled, changeImageCaption, previewRef }: WriterPreviewProps) {
+export function WriterPreview({ draft, previewRef }: WriterPreviewProps) {
   const { copyCode, codeStatuses } = useCodeCopy();
   const firstImage = draft ? getFirstContentImage(draft.content) : undefined;
   const heroImage = draft?.heroImage?.src === firstImage?.src ? undefined : draft?.heroImage;
@@ -38,25 +38,6 @@ export function WriterPreview({ draft, disabled, changeImageCaption, previewRef 
               document={draft.content}
               copyCode={copyCode}
               codeStatuses={codeStatuses}
-              renderImageCaption={(index, title) => (
-                <textarea
-                  className={styles.captionInput}
-                  data-image-index={index}
-                  aria-label={`이미지 ${index + 1} 설명`}
-                  placeholder="이미지 설명을 입력하세요 (선택)"
-                  rows={1}
-                  maxLength={500}
-                  value={title}
-                  disabled={disabled}
-                  onChange={(event) => changeImageCaption(index, event.target.value.replace(/[\r\n]+/g, " "))}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                      event.preventDefault();
-                      event.currentTarget.blur();
-                    }
-                  }}
-                />
-              )}
             />
           </div>
         )}

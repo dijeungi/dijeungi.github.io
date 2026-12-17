@@ -10,6 +10,8 @@ import type { KeyboardEvent } from "react";
 import type { BlogDocument, MarkdownRange, RichDocument } from "@/app/shared/types/content";
 import type { MarkdownEdit, MarkdownFormat, MarkdownInputHandle, MarkdownSnapshot, WriterImage, WriterTool } from "../_types/writer";
 
+const historyLimit = 40;
+
 // 마크다운 원문과 미리보기 본문 및 실행 취소 관리
 export function useMarkdownInput(
   getContent: () => RichDocument,
@@ -59,8 +61,14 @@ export function useMarkdownInput(
     setHistory(next);
   }, []);
 
+  // 새 입력과 다시 실행에 공통으로 적용하는 실행 취소 기록 한도
+  const recordEdit = useCallback((current: MarkdownSnapshot, future: MarkdownSnapshot[] = []) => {
+    const past = [...historyRef.current.past, current].slice(-historyLimit);
+    storeHistory({ past, future });
+  }, [storeHistory]);
+
   // 원문 해석 결과를 본문 미리보기에 반영
-  const applySource = useCallback((value: string, previous = getContent()) => {
+  const applySource = useCallback((value: string, previous: RichDocument) => {
     sourceRef.current = value;
     setMarkdown(value);
     try {
@@ -77,7 +85,7 @@ export function useMarkdownInput(
       setBodyError(message);
       onChange(value, null);
     }
-  }, [getContent, onChange]);
+  }, [onChange]);
 
   // 서식 변경 후 입력창 커서 복원
   const restoreSelection = useCallback((edit: MarkdownEdit) => {
@@ -89,18 +97,17 @@ export function useMarkdownInput(
     });
   }, [updateSelection]);
 
-  // 새 입력 전의 원문을 실행 취소 목록에 추가
-  const applyEdit = useCallback((edit: MarkdownEdit, tool: WriterTool | null, previous?: RichDocument) => {
+  // 도구 실행 전의 선택 영역을 기록하고 변경된 서식과 커서 반영
+  const applyEdit = useCallback((current: MarkdownSnapshot, edit: MarkdownEdit, tool: WriterTool | null, previous = current.content) => {
     if (isBlocked() || edit.value === sourceRef.current) return;
-    const current = snapshot();
     const removing = rangesRef.current.some(range => range.format === tool && range.start <= current.start && current.end <= range.end);
-    storeHistory({ past: [...historyRef.current.past.slice(-39), current], future: [] });
+    recordEdit(current);
     applySource(edit.value, previous);
     const applied = rangesRef.current.some(range => range.format === tool && range.start <= edit.start && edit.end <= range.end);
     const changed = tool === "image" || tool === "link" || removing || applied;
     confirmTool(!errorRef.current && changed ? tool : null);
     restoreSelection(edit);
-  }, [isBlocked, snapshot, storeHistory, applySource, confirmTool, restoreSelection]);
+  }, [isBlocked, recordEdit, applySource, confirmTool, restoreSelection]);
 
   // 저장한 원문 또는 기존 문서로 입력창 초기화
   const setDocument = useCallback((document: BlogDocument) => {
@@ -120,12 +127,12 @@ export function useMarkdownInput(
   const changeMarkdown = useCallback((value: string) => {
     if (isBlocked() || value === sourceRef.current) return;
     const previous = { value: sourceRef.current, content: getContent(), ...selectionRef.current };
-    storeHistory({ past: [...historyRef.current.past.slice(-39), previous], future: [] });
-    applySource(value);
+    recordEdit(previous);
+    applySource(value, previous.content);
     updateSelection(textareaRef.current?.selectionStart ?? value.length, textareaRef.current?.selectionEnd ?? value.length);
-  }, [isBlocked, getContent, storeHistory, applySource, updateSelection]);
+  }, [isBlocked, getContent, recordEdit, applySource, updateSelection]);
 
-  // 미리보기 입력 위치를 유지하면서 원문과 실행 취소 기록 갱신
+  // 이미지 설명 변경을 마크다운 원문과 실행 취소 기록에 반영
   const changeImageCaption = useCallback((index: number, caption: string) => {
     if (isBlocked() || errorRef.current) return;
     const next = updateImageCaption(sourceRef.current, index, caption);
@@ -143,7 +150,7 @@ export function useMarkdownInput(
 
   // 도구 모음에서 선택한 마크다운 문법 삽입
   const insertMarkdown = useCallback((format: MarkdownFormat) => {
-    if (isBlocked()) return;
+    if (isBlocked() || textareaRef.current?.imageSelected) return;
     const current = snapshot();
     let href = "";
     if (format === "link") {
@@ -157,17 +164,18 @@ export function useMarkdownInput(
     }
     reportError("");
     const active = rangesRef.current.find(range => range.format === format && range.start <= current.start && current.end <= range.end);
-    applyEdit(getMarkdownEdit(current.value, current.start, current.end, format, href, active), format);
+    applyEdit(current, getMarkdownEdit(current.value, current.start, current.end, format, href, active), format);
   }, [isBlocked, snapshot, reportError, applyEdit]);
 
   // 업로드 치수를 보존하면서 본문에 이미지 삽입
   const insertImage = useCallback((image: WriterImage) => {
     if (isBlocked()) return;
     const current = snapshot();
-    const content = getContent();
+    const { content } = current;
     const previous: RichDocument = { ...content, content: [...content.content, { type: "image", attrs: image }] };
-    applyEdit(getMarkdownImageEdit(current.value, current.start, current.end, image.src, image.alt), "image", previous);
-  }, [isBlocked, snapshot, getContent, applyEdit]);
+    const start = textareaRef.current?.imageSelected ? current.end : current.start;
+    applyEdit(current, getMarkdownImageEdit(current.value, start, current.end, image.src, image.alt), "image", previous);
+  }, [isBlocked, snapshot, applyEdit]);
 
   // 직전 원문 변경 복원
   const undo = useCallback(() => {
@@ -183,11 +191,11 @@ export function useMarkdownInput(
   const redo = useCallback(() => {
     const next = historyRef.current.future.at(-1);
     if (isBlocked() || !next) return;
-    storeHistory({ past: [...historyRef.current.past.slice(-39), snapshot()], future: historyRef.current.future.slice(0, -1) });
+    recordEdit(snapshot(), historyRef.current.future.slice(0, -1));
     applySource(next.value, next.content);
     confirmTool(errorRef.current ? null : "redo");
     restoreSelection(next);
-  }, [isBlocked, snapshot, storeHistory, applySource, confirmTool, restoreSelection]);
+  }, [isBlocked, snapshot, recordEdit, applySource, confirmTool, restoreSelection]);
 
   // 마크다운 입력 단축키 처리
   const onMarkdownKeyDown = useCallback((event: KeyboardEvent<HTMLElement>) => {
@@ -202,8 +210,9 @@ export function useMarkdownInput(
       }
     } else if (event.key === "Tab") {
       event.preventDefault();
+      if (textareaRef.current?.imageSelected) return;
       const current = snapshot();
-      applyEdit(getMarkdownIndentEdit(current.value, current.start, current.end, event.shiftKey), null);
+      applyEdit(current, getMarkdownIndentEdit(current.value, current.start, current.end, event.shiftKey), null);
     }
   }, [isBlocked, undo, redo, insertMarkdown, snapshot, applyEdit]);
 

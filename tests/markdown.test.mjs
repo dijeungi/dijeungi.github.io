@@ -236,11 +236,17 @@ test("코드와 이스케이프를 제외한 이미지 구문의 시작과 끝�
   const second = source.indexOf(image, first) + image.length;
   const third = source.indexOf(reference) + reference.length;
   assert.deepEqual(getMarkdownImageRanges(source), [
-    { start: first - image.length, end: first },
-    { start: second - image.length, end: second },
-    { start: third - reference.length, end: third },
+    { start: first - image.length, labelEnd: first - image.length + image.indexOf("]"), end: first, caption: "설명" },
+    { start: second - image.length, labelEnd: second - image.length + image.indexOf("]"), end: second, caption: "설명" },
+    { start: third - reference.length, labelEnd: third - reference.length + reference.indexOf("]"), end: third, caption: "" },
   ]);
   assert.deepEqual(getMarkdownImageRanges("마크다운 ![작성 중]("), []);
+});
+
+test("이미지 이름의 끝은 이스케이프와 중첩 괄호, 빈 이름에서도 원문 위치와 일치한다", () => {
+  const source = "![파일\\]명 [원본]](/uploads/a.png)\n\n![](/uploads/b.png)";
+  const ranges = getMarkdownImageRanges(source);
+  assert.deepEqual(ranges.map(({ start, labelEnd }) => source.slice(start + 2, labelEnd)), ["파일\\]명 [원본]", ""]);
 });
 
 test("같은 주소의 이미지 중 선택한 캡션만 바꾸고 코드 예시와 원문 서식을 보존한다", () => {

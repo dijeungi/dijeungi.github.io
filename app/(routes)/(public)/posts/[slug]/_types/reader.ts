@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import type { Post } from "@/app/shared/types/post";
 import type { RichDocument } from "@/app/shared/types/content";
 import type { useArticleReader } from "../_hooks/useArticleReader";
@@ -24,5 +23,4 @@ export type ArticleRichContentProps = Pick<
   "copyCode" | "codeStatuses"
 > & {
   document: RichDocument;
-  renderImageCaption?: (index: number, title: string) => ReactNode;
 };

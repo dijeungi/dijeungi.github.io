@@ -3,85 +3,146 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { Schema } from "@tiptap/pm/model";
-import { EditorState, TextSelection } from "@tiptap/pm/state";
-import * as view from "@tiptap/pm/view";
+import { EditorState, NodeSelection, TextSelection } from "@tiptap/pm/state";
 import ts from "typescript";
 
-import { getMarkdownImageRanges } from "../app/shared/lib/markdown.ts";
+import { getMarkdownImageRanges, updateImageCaption } from "../app/shared/lib/markdown.ts";
 
-const source = await readFile(new URL("../app/(routes)/(public)/write/_lib/image-spaces.ts", import.meta.url), "utf8");
-const script = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText;
-
-// 실제 원문 장식과 높이 계산에 필요한 브라우저 경계만 대체
-function loadSpaces(environment = {}) {
+// 실제 편집기 모듈에서 브라우저와 CSS 모듈 경계만 대체
+async function loadModule(name, environment = {}) {
+  const path = new URL("../app/(routes)/(public)/write/_lib/" + name + ".ts", import.meta.url);
+  const script = ts.transpileModule(await readFile(path, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
   const exports = {};
   const modules = {
-    "@tiptap/pm/view": view,
+    "@tiptap/pm/model": { Schema },
+    "@tiptap/pm/state": { NodeSelection, TextSelection },
     "@/app/shared/lib/markdown": { getMarkdownImageRanges },
     "../Write.module.css": { default: {} },
   };
-  runInNewContext(script, { exports, require: (id) => modules[id], ...environment });
+  runInNewContext(script, { exports, require: id => modules[id], ...environment });
   return exports;
 }
 
-test("이미지 장식은 전체 선택과 복사할 본문에 섞이지 않고 구문 삭제 시 사라진다", () => {
-  const { createImageDecorations } = loadSpaces();
-  const decorations = createImageDecorations();
-  const schema = new Schema({ nodes: { doc: { content: "source" }, source: { content: "text*", code: true }, text: {} } });
-  const image = "![사진](/uploads/a.png)";
-  const markdown = image + "\n\n내용\n\n" + image;
-  const empty = EditorState.create({ schema });
-  const state = empty.apply(empty.tr.insertText(markdown));
-  const result = decorations(state);
-  const widgets = result.find().filter(mark => mark.from === mark.to);
-  assert.deepEqual(widgets.map(widget => widget.from), [
-    1, image.length + 1, markdown.length - image.length + 1, markdown.length + 1,
-  ]);
-  const labels = result.find().filter(mark => mark.from !== mark.to);
-  assert.deepEqual(labels.map(mark => markdown.slice(mark.from - 1, mark.to - 1)), [image, image]);
-  const selection = TextSelection.create(state.doc, 1, markdown.length + 1);
-  assert.equal(selection.content().content.firstChild.textContent, markdown);
-  assert.equal(decorations(state.apply(state.tr.setSelection(selection))), result);
-  assert.equal(decorations(state.apply(state.tr.delete(1, image.length + 1))).find().length, 3);
-  assert.equal(decorations(empty).find().length, 0);
+const { sourceSchema, syncMarkdownSource, markdownOffset, sourceSelection, isImageSelected, imageDeletion } = await loadModule("markdown-source");
+const image = "![한글\\_파일.png](/__editor/api/media/file)";
+const empty = EditorState.create({ schema: sourceSchema });
+
+test("이미지 구문은 한 칸으로 선택하며 전체 복사와 붙여넣기는 마크다운 원문을 보존한다", () => {
+  const markdown = "앞😀\n" + image + "\n\n내용\n\n" + image;
+  const pasted = empty.apply(empty.tr.insertText(markdown));
+  const state = syncMarkdownSource(pasted, markdown);
+  const { doc } = state;
+  assert.equal(doc.textContent, markdown);
+  assert.equal(doc.firstChild.childCount, 4);
+  assert.equal(doc.firstChild.child(1).nodeSize, 1);
+  assert.equal(markdownOffset(doc, state.selection.from), markdown.length);
+  const all = TextSelection.create(doc, 1, doc.content.size - 1);
+  assert.equal(all.content().content.firstChild.textContent, markdown);
+  const start = markdown.lastIndexOf(image);
+  const selected = sourceSelection(doc, start + 1, start + 4);
+  assert.ok(selected instanceof NodeSelection);
+  assert.equal(markdownOffset(doc, selected.from), start);
+  assert.equal(markdownOffset(doc, selected.to), markdown.length);
+  assert.equal(selected.content().content.firstChild.textContent, image);
 });
 
-test("여러 이미지의 캡션과 줄바꿈, 창 크기 변화에 맞춰 다음 문장을 정렬하고 단일 열에서 공간을 없앤다", () => {
+test("백스페이스와 Delete는 선택하거나 바로 옆에 있는 이미지 하나만 지운다", () => {
+  const markdown = image + "\n다음 줄\n" + image;
+  const state = syncMarkdownSource(empty, markdown);
+  const start = markdown.lastIndexOf(image);
+  for (const [from, to, backward] of [[start, markdown.length, true], [markdown.length, markdown.length, true], [start, start, false]]) {
+    const current = state.apply(state.tr.setSelection(sourceSelection(state.doc, from, to)));
+    assert.equal(isImageSelected(current), from !== to);
+    const deleted = current.apply(imageDeletion(current, backward));
+    assert.equal(deleted.doc.textContent, markdown.slice(0, start));
+    assert.equal(markdownOffset(deleted.doc, deleted.selection.from), start);
+  }
+  const text = state.apply(state.tr.setSelection(sourceSelection(state.doc, start - 2, start - 2)));
+  assert.equal(imageDeletion(text, true), null);
+  assert.equal(imageDeletion(text, false), null);
+});
+
+test("캡션 편집 후에도 이미지 뒤의 선택 영역을 유지하고 코드와 미완성 구문은 텍스트로 남긴다", () => {
+  const markdown = "~~~\n" + image + "\n~~~\n\n" + image + "\n\n본문\n![미완성](";
+  const start = markdown.indexOf("본문");
+  let state = syncMarkdownSource(empty, markdown);
+  assert.equal(state.doc.firstChild.childCount, 3);
+  state = state.apply(state.tr.setSelection(sourceSelection(state.doc, start, start + 2)));
+  const changed = updateImageCaption(markdown, 0, '두 번째 "이미지"');
+  state = syncMarkdownSource(state, changed);
+  assert.equal(state.doc.textContent, changed);
+  assert.equal(markdownOffset(state.doc, state.selection.from), changed.indexOf("본문"));
+  assert.equal(state.selection.content().content.firstChild.textContent, "본문");
+});
+
+test("왼쪽 설명란은 이미지 삭제 키와 분리되고 한글 입력과 실행 취소 중에도 유지된다", async () => {
+  const { createImageView } = await loadModule("image-view", {
+    document: {
+      createElement: tag => ({
+        tag, dataset: {}, children: [],
+        append(...items) { this.children.push(...items); },
+        setAttribute(name, value) { this[name] = value; },
+      }),
+    },
+  });
+  const original = syncMarkdownSource(empty, image).doc.firstChild.firstChild;
+  const view = createImageView(original);
+  const [card, field] = view.dom.children;
+  const [prefix, name, size, suffix] = card.children[0].children;
+  assert.equal(prefix + name.textContent + suffix.textContent, image);
+  assert.equal(name.textContent, "한글\\_파일.png");
+  assert.equal(size.dataset.imageSize, "named");
+  assert.equal(view.dom.contentEditable, "false");
+  assert.equal(field.tag, "textarea");
+  assert.equal(field["aria-label"], "이미지 1 설명");
+  assert.equal(field.value, "");
+  assert.equal(view.stopEvent({ target: field, key: "Backspace" }), true);
+  assert.equal(view.stopEvent({ target: card, key: "Backspace" }), false);
+  const title = '한글 "설명" & 기호';
+  field.value = title;
+  const markdown = updateImageCaption(image, 0, title);
+  assert.equal(view.update(syncMarkdownSource(empty, markdown).doc.firstChild.firstChild), true);
+  assert.equal(view.dom.children[1], field);
+  assert.equal(field.value, title);
+  assert.equal(card.title, markdown);
+  assert.equal(prefix + name.textContent + suffix.textContent, markdown);
+  view.update(original);
+  assert.equal(field.value, "");
+});
+
+test("여러 이미지 높이는 줄바꿈에 따라 변하지 않고 다음 문단과 캡션을 정렬한다", async () => {
   let resize;
-  let mobile = false;
-  const { observeImageSpaces } = loadSpaces({
-    getComputedStyle: () => ({ lineHeight: "24px" }),
+  const stacked = { matches: false, addEventListener() {}, removeEventListener() {} };
+  const { observeImageSpaces } = await loadModule("image-spaces", {
+    window: { matchMedia: () => stacked },
+    getComputedStyle: () => ({ lineHeight: "24px", marginTop: "12px" }),
     ResizeObserver: class {
       constructor(callback) { resize = callback; }
       observe() {}
       disconnect() { resize = null; }
     },
-    requestAnimationFrame: (callback) => callback(),
+    requestAnimationFrame: callback => callback(),
     cancelAnimationFrame() {},
   });
-  const heights = [0, 0];
-  const styles = [{}, {}];
   const targets = [720, 1200];
+  const captionHeights = [24, 24];
   let firstLine = 300;
-  const anchors = [0, 1].map(index => ({
-    style: {},
-    getBoundingClientRect: () => ({
-      top: index ? spaces[0].getBoundingClientRect().top + heights[0] + Number(spaces[0].dataset.breaks) * 24 + 120 : firstLine,
-      height: parseFloat(anchors[index].style.height) || 0,
-    }),
-  }));
   const spaces = [2, 1].map((breaks, index) => ({
     dataset: { imageIndex: String(index), breaks: String(breaks) },
-    style: { setProperty: (name, value) => {
-      styles[index][name] = parseFloat(value);
-      if (name === "--image-space") heights[index] = parseFloat(value);
-    } },
-    getClientRects: () => mobile ? [] : [{}],
-    getBoundingClientRect: () => {
-      const start = anchors[index].getBoundingClientRect();
-      return { top: start.top + start.height, height: mobile ? 0 : heights[index] + 24 };
+    dimensions: { getAttribute: () => index ? "empty" : "named" },
+    querySelector(selector) {
+      if (selector === "[data-image-size]") return this.dimensions;
+      return { getBoundingClientRect: () => ({ height: captionHeights[index] }) };
+    },
+    style: { setProperty(name, value) { this[name] = value; } },
+    getClientRects: () => [{}],
+    getBoundingClientRect() {
+      const previous = index && spaces[0].getBoundingClientRect();
+      const top = previous ? previous.top + previous.height + Number(spaces[0].dataset.breaks) * 24 + 120 : firstLine;
+      const height = (parseFloat(this.style.paddingTop) || 0) + (parseFloat(this.style["--image-height"]) || 0) + (parseFloat(this.style.paddingBottom) || 0);
+      return { top, height: height + 12 + captionHeights[index] };
     },
   }));
   // 미리보기 앞쪽에 실제로 추가된 공간 반영
@@ -97,49 +158,46 @@ test("여러 이미지의 캡션과 줄바꿈, 창 크기 변화에 맞춰 다�
     }),
   }));
   const preview = {
-    querySelector: (selector) => ({ closest: () => figures[Number(selector.match(/\d+/)[0])] }),
+    querySelector: selector => figures[Number(selector.match(/\d+/)[0])],
     addEventListener() {},
     removeEventListener() {},
   };
-  const pre = { getBoundingClientRect: () => ({ top: 240 }) };
-  const input = { querySelector: () => pre, querySelectorAll: selector => selector === "[data-image-anchor]" ? anchors : spaces };
+  const input = { querySelector: () => ({}), querySelectorAll: () => spaces };
   const stop = observeImageSpaces(input, preview);
-  assert.deepEqual(heights, [372, 336]);
-  assert.equal(styles[0]["--image-top"], 60);
-  assert.equal(styles[1]["--image-top"], 600);
-  assert.equal(styles[0]["--image-height"], 161.3);
-  assert.equal(styles[0]["--image-width"], 1176);
   for (const breaks of [1, 2, 3, 4, 2]) {
     spaces[0].dataset.breaks = String(breaks);
     resize();
-    assert.equal(styles[0]["--image-height"], 161.3);
-    assert.equal(styles[0]["--image-top"], 60);
-    assert.equal(300 + heights[0] + breaks * 24, targets[0]);
-    assert.equal(spaces[1].getBoundingClientRect().top + heights[1] + 24, targets[1]);
+    for (const [index, space] of spaces.entries()) {
+      assert.equal(space.style["--image-height"], "161.3px");
+      assert.equal(space.style["--image-width"], "1176px");
+      assert.equal(space.dimensions.textContent, index ? "627 × 86" : " (627 × 86)");
+      const rect = space.getBoundingClientRect();
+      assert.equal(rect.top + rect.height + Number(space.dataset.breaks) * 24, targets[index]);
+    }
   }
   firstLine -= 24;
   resize();
-  assert.equal(anchors[0].style.height, "24px");
-  assert.equal(styles[0]["--image-top"], 60);
+  assert.equal(spaces[0].style.paddingTop, "24px");
   firstLine += 48;
   resize();
   resize();
   assert.equal(figures[0].style.paddingTop, "24px");
-  assert.equal(styles[0]["--image-top"], 84);
-  assert.equal(styles[1]["--image-top"], 624);
   firstLine = 300;
+  const previousGap = spaces[0].style.paddingBottom;
+  captionHeights[0] += 48;
   targets[0] += 48;
   targets[1] += 48;
   resize();
-  assert.deepEqual(heights, [420, 336]);
-  assert.equal(styles[0]["--image-height"], 161.3);
-  assert.equal(styles[1]["--image-top"], 648);
-  mobile = true;
+  assert.equal(spaces[0].style.paddingBottom, previousGap);
+  assert.equal(spaces[1].getBoundingClientRect().top, 888);
+  stacked.matches = true;
   resize();
-  assert.deepEqual(heights, [0, 0]);
-  mobile = false;
+  assert.equal(spaces[0].style["--image-height"], "auto");
+  assert.equal(spaces[0].style.paddingBottom, "");
+  assert.equal(spaces[0].dimensions.textContent, " (627 × 86)");
+  stacked.matches = false;
   resize();
-  assert.deepEqual(heights, [420, 336]);
+  assert.equal(spaces[0].style["--image-height"], "161.3px");
   stop();
   assert.equal(resize, null);
 });

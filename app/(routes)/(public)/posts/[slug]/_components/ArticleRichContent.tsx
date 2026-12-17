@@ -11,7 +11,7 @@ import type { RichNode } from "@/app/shared/types/content";
 import type { ArticleRichContentProps } from "../_types/reader";
 
 // 편집기로 작성한 본문 요소 표시
-export function ArticleRichContent({ document, copyCode, codeStatuses, renderImageCaption }: ArticleRichContentProps) {
+export function ArticleRichContent({ document, copyCode, codeStatuses }: ArticleRichContentProps) {
   let imageIndex = 0;
 
   // 인라인 텍스트 서식 표시
@@ -53,12 +53,11 @@ export function ArticleRichContent({ document, copyCode, codeStatuses, renderIma
       const src = node.attrs?.src;
       if (!src || !isSafeContentUrl(src) || /^mailto:/i.test(src) || src.startsWith("#")) return null;
       const alt = node.attrs?.alt || "";
-      const title = node.attrs?.title || "";
-      const caption = renderImageCaption ? renderImageCaption(index, title) : title;
+      const caption = node.attrs?.title;
       const width = node.attrs?.width;
       const height = node.attrs?.height;
       return (
-        <figure key={path} className={mediaStyles.frame}>
+        <figure key={path} className={mediaStyles.frame} data-image-index={index}>
           {width && height ? (
             <Image className={mediaStyles.image} src={src} alt={alt} width={width} height={height} loading="lazy" unoptimized />
           ) : (

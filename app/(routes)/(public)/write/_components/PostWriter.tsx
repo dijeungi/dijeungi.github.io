@@ -149,6 +149,7 @@ export function PostWriter() {
             disabled={busy || !draft}
             bodyError={bodyError}
             changeMarkdown={changeMarkdown}
+            changeImageCaption={changeImageCaption}
             onMarkdownKeyDown={onMarkdownKeyDown}
             onMarkdownSelect={onMarkdownSelect}
           />
@@ -158,8 +159,6 @@ export function PostWriter() {
           key={draft?.id ?? "new"}
           previewRef={previewRef}
           draft={draft}
-          disabled={busy || Boolean(bodyError)}
-          changeImageCaption={changeImageCaption}
         />
       </main>
 

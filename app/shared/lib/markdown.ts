@@ -195,7 +195,9 @@ function* markdownImages(source: string) {
   if (!source.includes("![")) return;
   for (const block of tokenizer.parse(source, {})) {
     for (const image of block.children || []) {
-      if (image.type === "image") yield { block, image };
+      if (image.type !== "image") continue;
+      const labelEnd = image.meta.start + 2 + image.content.length;
+      yield { block, image, labelEnd };
     }
   }
 }
@@ -204,9 +206,11 @@ function* markdownImages(source: string) {
 export function getMarkdownImageRanges(source: string) {
   if (!source.includes("![")) return [];
   const starts = sourceLines(source);
-  return Array.from(markdownImages(source), ({ block, image }) => ({
+  return Array.from(markdownImages(source), ({ block, image, labelEnd }) => ({
     start: sourceOffset(source, starts, block, image.meta.start),
+    labelEnd: sourceOffset(source, starts, block, labelEnd),
     end: sourceOffset(source, starts, block, image.meta.end),
+    caption: image.attrGet("title") ?? "",
   }));
 }
 
@@ -214,14 +218,13 @@ export function getMarkdownImageRanges(source: string) {
 export function updateImageCaption(source: string, index: number, caption: string): string | null {
   const title = caption ? ' "' + caption.replace(/[\\&"]/g, "\\$&") + '"' : "";
   let imageIndex = 0;
-  for (const { block, image } of markdownImages(source)) {
+  for (const { block, image, labelEnd } of markdownImages(source)) {
     if (imageIndex++ !== index) continue;
-    const labelEnd = image.meta.start + image.content.length + 3;
-    let from = labelEnd;
+    let from = labelEnd + 1;
     let to = image.meta.end;
     let replacement = title;
-    if (block.content[labelEnd] === "(") {
-      let start = labelEnd + 1;
+    if (block.content[from] === "(") {
+      let start = from + 1;
       while (start < to && /[ \t\n]/.test(block.content[start])) start++;
       const url = tokenizer.helpers.parseLinkDestination(block.content, start, to);
       if (!url.ok) return null;
